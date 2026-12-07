@@ -157,6 +157,12 @@ export interface ImportInjectOptions {
   helperImport?: { decl: any; source: string }
   /** 新增独立 import 行时的锚点（首个 import 起点或首语句起点） */
   helpersAnchor?: number
+  /**
+   * 构造体注入语句里 `signal` / `signalComputed` 的本地名（canon → local）。
+   * 与 `helperAliases` 同一份 helperBindings：访问器已按别名定名，构造体若不跟，
+   * 模块内存在同名绑定时会静默调用用户的同名函数（信号不由 compelem 创建）。
+   */
+  runtimeAliases?: Record<string, string>
   /** 需要从 **myfx** 注入的运行时函数名（方法装饰器前移的 debounce/throttle/once） */
   myfxHelpers?: string[]
   /** myfx helper 的本地名 → 原始导出名（同 helperAliases） */
@@ -359,12 +365,16 @@ export function injectInto(
     // （方法体在构造期不会被调用，但"信号先建"更稳 —— 见 method-deco-extract 头注释）
     const hasFieldInits = fieldInits?.length && ctor
     if ((hasFieldInits || methodDecoCtor) && ctor) {
+      // 构造体里的运行时函数必须与访问器同一定名（冲突别名 ⇒ 不能写裸名）：
+      // 模块内有 `signal` / `signalComputed` 同名绑定时，裸名会解析到用户的函数，
+      // 组件信号不是 compelem 的信号 —— 响应式静默失效，产物还留一条死导入。
+      const rt = (canon: string) => extras.runtimeAliases?.[canon] ?? canon
       const inits = hasFieldInits
         ? fieldInits!
           .map((i) =>
             i.computed
-              ? `this.__s.${i.name} = signalComputed(function()${i.initText}.bind(this));`
-              : `this.__s.${i.name} = signal(${i.initText});`,
+              ? `this.__s.${i.name} = ${rt('signalComputed')}(function()${i.initText}.bind(this));`
+              : `this.__s.${i.name} = ${rt('signal')}(${i.initText});`,
           )
           .join(' ')
         : ''

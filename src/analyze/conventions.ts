@@ -546,10 +546,11 @@ function attrNameOf(name: string): string {
     .toLowerCase()
 }
 
-/** CompElem 基类的公开方法 / 生命周期名（手工镜像 `F:\github\compelem\src\CompElem.ts`）。 */
+/** CompElem 基类的公开方法 / 生命周期名，与运行时基类保持同步。 */
 const COMPELEM_MEMBERS: ReadonlySet<string> = new Set([
   'setup', 'propsReady', 'render', 'beforeMount', 'mounted', 'slotChange', 'afterUpdate',
   'beforeDestroyed', 'destroyed', 'destroy', 'forceUpdate', 'updateProps', 'nextTick', 'emit',
+  'on', 'once', 'off', 'provide', 'inject',
   'insertStyleSheet', 'getSubViewNodes', 'defineSignalField',
   'connectedCallback', 'disconnectedCallback', 'attributeChangedCallback',
 ])

@@ -113,20 +113,21 @@ const COMP_EVENT_MODS: ReadonlySet<string> = new Set(['once'])
 /**
  * CompElem 基类内置实例成员（事件绑定到它们不算错误）。
  *
- * 手工镜像，与 `F:\github\compelem\src\CompElem.ts` 逐项对应；运行期一加成员这里就要跟。
+ * 与运行时基类逐项对应，运行期一加成员这里就要跟。
  * 少列 = 误报（把合法引用判成「不是组件成员」），多列 = 漏报，故宁可同步时多核对一遍。
  */
 const KNOWN_BASE_MEMBERS = new Set([
   // 生命周期 / 框架方法
   'setup', 'propsReady', 'render', 'beforeMount', 'mounted', 'slotChange', 'afterUpdate',
   'beforeDestroyed', 'destroyed', 'destroy', 'emit', 'nextTick', 'forceUpdate', 'updateProps',
+  'on', 'once', 'off', 'provide', 'inject',
   'insertStyleSheet', 'getSubViewNodes', 'defineSignalField',
   // Web Components 回调（CompElem.ts:284 / 321 / 626）
   'connectedCallback', 'disconnectedCallback', 'attributeChangedCallback',
   // 只读字段 / getter
   'cid', 'rootComponent', 'parentComponent', 'wrapperComponent', 'renderRoot', 'renderRoots',
   'shadowRoot', 'slots', 'slotHooks', 'cssSheets', 'globalCssSheet', 'attrs', 'props',
-  'isMounted', 'isDestroyed', 'cssVars', 'tagName',
+  'isMounted', 'isDestroyed', 'cssVars', 'tagName', 'internals', 'eventRoot',
 ])
 
 

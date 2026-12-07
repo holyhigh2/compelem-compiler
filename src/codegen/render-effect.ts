@@ -27,6 +27,7 @@ import { PLACEHOLDER_FIRST_RE, PLACEHOLDER_ONLY_RE } from '../analyze/template-t
 import { applySubIdWraps, stripTsChecked, type SubCandidate } from '../analyze/template-subs'
 import { varsByUpIndex, type TemplateVarInfo } from '../analyze/template-extract'
 import { rewriteThis } from './build-vars'
+import { expressionHasPlainFunctionThis, statementsHavePlainFunctionThis } from '../utils/this-scope'
 import { stringify } from '../utils/ast'
 
 
@@ -165,6 +166,9 @@ export function inlineExprFor(
   // stripTsChecked 的全局 memo（与 build-vars 处理同一 wrapped 串，命中即省一次 strip+recheck）。
   const c = stripTsChecked(src)
   if (c.tsHit) return null
+  // 非箭头函数内的 this 无法被 this→rc 改写（函数自身的 this）⇒ 拒绝内联，
+  // 由 usedGet 触发构建期硬报错（主门禁在 generateBuildVars，此处是防御性同构）。
+  if (expressionHasPlainFunctionThis(c.stripped)) return null
   return rewriteThis(c.stripped, 'rc')
 }
 
@@ -421,6 +425,7 @@ export function buildSubInliner(
     // 此处 wrapped 串与 ② 完全同一 ⇒ stripTsChecked memo 命中，只做同源的 as/satisfies/非空复检。
     const c = stripTsChecked(src)
     if (c.tsHit) return null
+    if (expressionHasPlainFunctionThis(c.stripped)) return null
     return rewriteThis(c.stripped, 'rc')
   }
   let prelude: string | null = ''
@@ -428,6 +433,7 @@ export function buildSubInliner(
     const out0 = applySubIdWraps(cand.preludeStart, cand.preludeEnd, source, candidates, extras, carriers)
     const c = stripTsChecked(out0)
     if (c.tsHit) prelude = null
+    else if (statementsHavePlainFunctionThis(c.stripped)) prelude = null
     // this → rc：注入点在 __ce_static__ 静态上下文（见函数头注释的回归说明）。
     // rewriteThis 仅在做引号配对复检失败时返回 null（合法 JS 不可能出现），
     // 与 TS 语法失败同一语义：prelude = null ⇒ 调用方构建期报错，不产出静默坏产物。

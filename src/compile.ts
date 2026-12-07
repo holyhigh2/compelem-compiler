@@ -16,6 +16,7 @@ import { collectSubCandidates, enclosingCandidates, paramBaseNames, stripTsCheck
 import { buildTemplateHTML, clearAttrFragments, parseTemplateTree, TemplateParseError } from './analyze/template-tree'
 import { extractWatchers, generateWatchEffects, type WatchEntry } from './analyze/watch-extract'
 import { generateBuildVars, generateSubBuildVars, rewriteThis, type BuildVarsOptions } from './codegen/build-vars'
+import { statementsHavePlainFunctionThis } from './utils/this-scope'
 import { buildStaticLiteral, emitFamily, emitWatchEffects, injectInto, planCtorInsert, type CtorInsertPlan } from './codegen/inject'
 import { buildSubInliner, generateRenderEffect, generateSubInlinedEffect } from './codegen/render-effect'
 import { generateBuildTemplate, type UpOut } from './codegen/template-dom'
@@ -525,7 +526,7 @@ export function compileFile(code: string, id: string, options: CompilerOptions =
     // 方法装饰器前移（@debounced/@throttled/@onced）：直接生成构造体直线注入语句
     // （`this.onScroll = throttle(this.onScroll, 100)` 形态），**不引入计划表**。
     // 与五族同规格：逐族 all-or-nothing，失败即 E 码阻断。装饰器只删前缀、方法体保留。
-    const mdRes = extractMethodDecos(comp, code, convCtx)
+    const mdRes = extractMethodDecos(comp, code, convCtx, helperBindings)
     conventionErrors.push(...mdRes.errors)
     const mdHelpers = mdRes.runtimeHelpers.map((n) => helperBindings[n] ?? n)
 
@@ -965,6 +966,13 @@ export function compileFile(code: string, id: string, options: CompilerOptions =
                     const pc = stripTsChecked(mainTmpl.preludeSrc)
                     if (pc.tsHit) {
                       tmplErrors = ['render() prelude 含 TS 专有语法（as/satisfies/非空断言），放弃注入']
+                    } else if (statementsHavePlainFunctionThis(pc.stripped)) {
+                      // prelude 走同一条 this→rc 文本改写：非箭头函数内的 this 属于函数自身，
+                      // 改写即静默改语义 ⇒ 编译期拒绝。
+                      tmplErrors = [
+                        'render() prelude 在非箭头函数（function / 对象方法 / 类成员）内使用 this —— ' +
+                        '该 this 属于函数自身，无法改写成组件实例；请改用箭头函数',
+                      ]
                     } else {
                       const pl = rewriteThis(pc.stripped, 'rc') ?? ''
                       fxPrelude = pl
@@ -1292,6 +1300,10 @@ export function compileFile(code: string, id: string, options: CompilerOptions =
       myfxAliases: myfxNeeds.size ? aliasRecord(myfxNeeds) : undefined,
       myfxImport: mapImport(myfxImport),
       helpersAnchor: mapPos(helpersAnchor),
+      // 构造体注入语句（signal/signalComputed）与访问器走**同一套定名**：
+      // helperBindings 的本地名（冲突时为 `__ce_<canon>`）。漏传就是别名机制的死角 ——
+      // 模块里有同名绑定时，构造体调到的会是用户的同名函数（响应式静默失效）。
+      runtimeAliases: helperBindings,
       topLevel: carrierDecls.length ? carrierDecls.join('\n') : undefined,
       topLevelAnchor: mapPos(topLevelAnchor),
       inlineEdits,

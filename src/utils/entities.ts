@@ -16,8 +16,12 @@
 
 /**
  * 常用 HTML 命名实体表（取值与 WHATWG HTML5 named character references 一致，
- * 覆盖是文档/UI 高频**子集**）。匹配规则：小写、整词、分号可选；
- * 未列出的命名实体（含大小写变体如 &AMP;、带后缀如 &copycat）原样保留。
+ * 覆盖是文档/UI 高频**子集**）。匹配规则：小写、整词；分号仅 legacy 集合可省
+ * （见 NO_SEMI_OK）；未列出的命名实体（含大小写变体如 &AMP;、带后缀如 &copycat）
+ * 原样保留。
+ *
+ * 维护约束：名字与取值必须能在 https://html.spec.whatwg.org/entities.json 中逐条命中
+ * （历史上手抄出过臆造实体 `&iss;`：U+2272 的真名是 `&lsim;`，而 `&iss;` 在标准里不存在）。
  */
 const NAMED: Record<string, string> = {
   // 空白
@@ -67,7 +71,8 @@ const NAMED: Record<string, string> = {
   le: '\u2264',
   ge: '\u2265',
   ne: '\u2260',
-  iss: '\u2272',
+  lsim: '\u2272',
+  gsim: '\u2273',
   sub: '\u2282',
   sup: '\u2283',
   infin: '\u221E',
@@ -100,6 +105,18 @@ const NAMED: Record<string, string> = {
 
 /** 匹配一个完整 HTML 实体（命名带可选分号，或数字；十六进制前缀的 X 大小写均可）。 */
 const ENTITY_RE = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);?/g
+
+/**
+ * **允许省略分号**的命名实体（官方 legacy 集合，见 WHATWG entities.json 中
+ * 不带 `;` 的键）。其余命名实体必须写分号：`&alpha` / `&hellip` 这类在半角文本里
+ * 极常见（如 `R&D&alpha` 拼接串），按「一律分号可选」解码会吞掉后续字母、把
+ * 正常文本改错。浏览器同样只对 legacy 集合宽容。
+ */
+const NO_SEMI_OK: ReadonlySet<string> = new Set([
+  'nbsp', 'amp', 'lt', 'gt', 'quot', 'copy', 'reg', 'sect', 'para', 'middot',
+  'laquo', 'raquo', 'deg', 'plusmn', 'times', 'divide', 'frac12', 'frac14',
+  'frac34', 'pound', 'yen', 'cent',
+])
 
 /**
  * 只裁剪「布局空白」（ASCII 空格/Tab/CR/LF/换页），保留 U+00A0 等不换行空格。
@@ -158,6 +175,7 @@ export function decodeEntities(s: string, inAttr = false): string {
       }
     }
     if (inAttr && !whole.endsWith(';') && str[offset + whole.length] === '=') return whole
+    if (!whole.endsWith(';') && !NO_SEMI_OK.has(body)) return whole
     const val = NAMED[body]
     return val === undefined ? whole : val
   })

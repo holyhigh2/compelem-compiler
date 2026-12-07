@@ -80,12 +80,12 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set([
   // 访问器
   'cid', 'attrs', 'props', 'renderRoot', 'renderRoots', 'parentComponent',
   'wrapperComponent', 'rootComponent', 'slots', 'slotHooks', 'cssSheets',
-  'cssVars', 'isMounted', 'isDestroyed',
+  'cssVars', 'isMounted', 'isDestroyed', 'internals', 'eventRoot',
   // 方法
   'insertStyleSheet', 'setup', 'propsReady', 'render', 'beforeMount', 'mounted',
   'beforeDestroyed', 'destroyed', 'destroy', 'slotChange', 'afterUpdate',
   'updateProps', 'getSubViewNodes', 'emit', 'nextTick', 'defineSignalField',
-  'forceUpdate',
+  'forceUpdate', 'on', 'once', 'off', 'provide', 'inject',
   // 生命周期回调
   'connectedCallback', 'disconnectedCallback', 'attributeChangedCallback',
   // Object.prototype

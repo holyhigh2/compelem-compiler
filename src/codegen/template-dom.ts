@@ -237,7 +237,7 @@ export function generateBuildTemplate(
     ? `function() {
   const d = document;
   const t = d.createElement('template');
-  t.innerHTML = ${stringify(serializeTemplateHTML(root))};
+  this._ceSetHTML(t, ${stringify(serializeTemplateHTML(root))});
   const f = t.content;
   const ee = {};
   const nodes = [];

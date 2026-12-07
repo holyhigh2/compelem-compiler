@@ -53,15 +53,22 @@ const NOOP = '() => {}'
 
 /**
  * 提取组件类上的方法装饰器。祖先条目并入（祖先在前），但 removals 只记本类。
+ *
+ * @param bindings 运行时函数的本地定名（canon → local）：模块里有同名绑定
+ *   （如 lodash 的 `debounce`）时，compile 会为 myfx 函数分配 `__ce_` 别名。
+ *   生成的构造体语句必须用**本地名**，否则会静默调用用户的同名函数。
  */
 export function extractMethodDecos(
   comp: ComponentAnalysis,
   code: string,
   ctx: ConventionsContext,
+  bindings?: Record<string, string>,
 ): MethodDecoResult {
   const result: MethodDecoResult = { ctorStmts: '', destroyStmts: '', removals: [], runtimeHelpers: [], errors: [] }
   const cls = comp.cls ?? ctx.localClasses.get(comp.className)
   if (!cls) return result
+  /** 运行时函数在产物里的名字（冲突别名时与导出名不同）。 */
+  const rt = (canon: string): string => bindings?.[canon] ?? canon
 
   const kindOf = (local: string): Kind | null => {
     const imported = comp.compelemImports.get(local)
@@ -152,7 +159,7 @@ export function extractMethodDecos(
         if (args.length) { fail(`E-METHOD-DECO-ARG: @onced 不接受参数`); return }
         const f = `${TMP_F}${seq++}`
         push(`const ${f} = this.${memberName}.bind(this);`)
-        push(`this.${memberName} = once(${f});`)
+        push(`this.${memberName} = ${rt('once')}(${f});`)
         push(`this.${memberName}_$__ = ${f};`)
         result.destroyStmts += (result.destroyStmts ? '\n' : '') +
           `this.${memberName} = ${NOOP}; this.${memberName}_$__ = ${NOOP};`
@@ -182,7 +189,7 @@ export function extractMethodDecos(
           // 包装 guard；guard 自身也是 _$__
           const g = `${TMP_G}${seq++}`
           push(`const ${g} = function (...__a) { if (this?.isDestroyed) return; return ${f}.apply(this, __a) };`)
-          push(`this.${memberName} = debounce(${g}, ${wait}, ${immediate});`)
+          push(`this.${memberName} = ${rt('debounce')}(${g}, ${wait}, ${immediate});`)
           push(`this.${memberName}_$__ = ${g};`)
           result.destroyStmts += (result.destroyStmts ? '\n' : '') +
             `this.${memberName}?.cancel?.(); this.${memberName} = ${NOOP}; this.${memberName}_$__ = ${NOOP};`
@@ -192,7 +199,7 @@ export function extractMethodDecos(
           // destroy 必须 cancel()：throttle 的尾随定时器回调调的是**原始 fn**（myfx
           // throttle.ts 的 proxy），不经过 `this.<name>`，所以置 NOOP 拦不住它 ——
           // 不 clear 就会在销毁后仍执行一次原方法（访问已拆的 DOM）。
-          push(`this.${memberName} = throttle(${f}, ${wait});`)
+          push(`this.${memberName} = ${rt('throttle')}(${f}, ${wait});`)
           push(`this.${memberName}_$__ = ${f};`)
           result.destroyStmts += (result.destroyStmts ? '\n' : '') +
             `this.${memberName}?.cancel?.(); this.${memberName} = ${NOOP}; this.${memberName}_$__ = ${NOOP};`

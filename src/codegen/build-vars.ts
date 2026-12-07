@@ -14,6 +14,7 @@
  */
 import { blockedTsText, containsBlockedTsNode, keyName, parseUncached } from '../utils/ast'
 import { scanJsText, degradePrivateNames } from '../utils/js-text'
+import { containsPlainFunctionThis, expressionHasPlainFunctionThis, statementsHavePlainFunctionThis } from '../utils/this-scope'
 import { IMPURE_GLOBALS as IMPURE_GLOBAL_SET, KNOWN_GLOBALS } from '../utils/globals'
 import type { ComponentAnalysis } from '../types'
 import { type MainTemplate } from '../analyze/template-extract'
@@ -484,6 +485,16 @@ function collectRejectedFree(
 
 const BV_OK = '__ce_bv_ok__'
 
+/** 非箭头函数内的 this 属于函数自身，无法被 `this→__comp` 文本改写正确替换。 */
+const PLAIN_FN_THIS_MSG =
+  '在非箭头函数（function / 对象方法 / 类成员）内使用 this —— 该 this 属于函数自身，' +
+  '无法改写成组件实例；请改用箭头函数（`(...) => ...`）'
+
+/** 表达式侧判定：优先用已解析的 AST 节点，缺省回退文本解析。 */
+function hasPlainFnThis(node: any, stripped: string): boolean {
+  return node ? containsPlainFunctionThis(node) : expressionHasPlainFunctionThis(stripped)
+}
+
 /**
  * 生成 buildVars 函数源码。任一插值无法安全静态化 → 返回 errors（调用方放弃注入）。
  *
@@ -502,13 +513,23 @@ export function generateBuildVars(
   const hasWraps = source != null && !!candidates?.length
   const extras = opts?.extras
   // 根名/'' → 输出下标脏映射；'' 收集常脏（uncertain/不纯）表达式
-  const biMap: Record<string, number[]> = {}
+  // 必须无原型：依赖根可能是 `constructor` / `__proto__` / `toString` 这类标识符——在 `{}` 上
+  // 取到的是 Object.prototype 的成员（真值但没有 push），会炸出「arr.push is not a function」
+  const biMap: Record<string, number[]> = Object.create(null)
   const alwaysDirty: number[] = []
 
   // ---- prelude：stripTs → TS 复检（仅门禁；产物 prelude 由 render-effect 另路注入）----
   const rawPrelude = tmpl.preludeSrc ?? ''
-  if (rawPrelude && stripTsChecked(rawPrelude).tsHit) {
-    return { code: null, errors: [`prelude 含 TS 专有语法（as/satisfies/非空断言），放弃注入`] }
+  if (rawPrelude) {
+    const pc = stripTsChecked(rawPrelude)
+    if (pc.tsHit) {
+      return { code: null, errors: [`prelude 含 TS 专有语法（as/satisfies/非空断言），放弃注入`] }
+    }
+    // prelude 与插值同一条 `this→rc/__comp` 文本改写，非箭头函数内的 this 必须先拦下
+    // （函数自身的 this 被改成组件实例 ⇒ 静默语义错误，运行时无报错）。
+    if (statementsHavePlainFunctionThis(pc.stripped)) {
+      return { code: null, errors: [`render() prelude ${PLAIN_FN_THIS_MSG}`] }
+    }
   }
 
   for (const v of tmpl.vars) {
@@ -545,6 +566,9 @@ export function generateBuildVars(
     const c = stripTsChecked(src)
     if (c.tsHit) {
       return { code: null, errors: [`${label} 含 TS 专有语法（as/satisfies/非空断言），放弃注入`] }
+    }
+    if (hasPlainFnThis(v.node, c.stripped)) {
+      return { code: null, errors: [`${label} ${PLAIN_FN_THIS_MSG}`] }
     }
     const rw = rewriteThis(c.stripped)
     if (rw == null) {
@@ -606,8 +630,12 @@ export function generateSubBuildVars(
   // ---- prelude：wraps → stripTs → TS 复检（仅门禁；sub 产物 prelude 由 buildSubInliner 另路处理）----
   if (rawPrelude) {
     const wrapped = applySubIdWraps(cand.preludeStart, cand.preludeEnd, source, allCandidates, extras, opts?.carriers)
-    if (stripTsChecked(wrapped).tsHit) {
+    const pc = stripTsChecked(wrapped)
+    if (pc.tsHit) {
       return { code: null, errors: [`${label} prelude 含 TS 专有语法，放弃注入`] }
+    }
+    if (statementsHavePlainFunctionThis(pc.stripped)) {
+      return { code: null, errors: [`${label} prelude ${PLAIN_FN_THIS_MSG}`] }
     }
   }
 
@@ -615,7 +643,9 @@ export function generateSubBuildVars(
 // 展示用根名分类：子模板取值函数恒全量求值，此映射仅供依赖清单的更新映射展示
 // —— 默认跳过（省每插值一次字符串 parse + 链分类），仅 depsDisplay（verbose）时计算
 const depsDisplay = opts?.depsDisplay === true
-const biMap: Record<string, number[]> = {}
+  // 必须无原型：依赖根可能是 `constructor` / `__proto__` / `toString` 这类标识符——在 `{}` 上
+  // 取到的是 Object.prototype 的成员（真值但没有 push），会炸出「arr.push is not a function」
+  const biMap: Record<string, number[]> = Object.create(null)
 const alwaysDirty: number[] = []
 const exprsOut: string[] = []
 for (const v of cand.vars) {
@@ -634,6 +664,9 @@ for (const v of cand.vars) {
     const c = stripTsChecked(src)
     if (c.tsHit) {
       return { code: null, errors: [`${label} 插值 #${v.index} 含 TS 专有语法，放弃注入`] }
+    }
+    if (hasPlainFnThis(v.node, c.stripped)) {
+      return { code: null, errors: [`${label} 插值 #${v.index} ${PLAIN_FN_THIS_MSG}`] }
     }
     const rw = rewriteThis(c.stripped)
     if (rw == null) {

@@ -41,6 +41,21 @@ export const VOID_TAGS = new Set([
 
 export const SVG_NS = 'http://www.w3.org/2000/svg'
 
+/**
+ * XML Name 产生式（DOM `setAttribute` 的合法性判据）。
+ *
+ * createElement 路径对静态属性直接 `setAttribute(name, value)`，名字不是 Name 时
+ * **运行时抛 InvalidCharacterError**；innerHTML 路径却由浏览器容忍（`<span 123abc="v">`
+ * 照常建树）。若不在此拦下，同一模板换一个结构（如出现 `<table>` 触发回退）就从
+ * 「能渲染」变成「组件崩溃」—— 双路径等价是硬前提，只能在编译期统一拒绝。
+ */
+const NAME_START = ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD'
+const NAME_CHAR = NAME_START + '\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040'
+const XML_NAME_RE = new RegExp(`^[${NAME_START}][${NAME_CHAR}]*$`)
+
+/** 指令前缀（`.prop` / `?bool` / `@event` / `*refAttr`）：校验其后的基名。 */
+const DIRECTIVE_PREFIX_RE = /^[.?@*]/
+
 // ---------- IR 数据结构 ----------
 
 export interface TStaticPart { type: 'static'; text: string }
@@ -294,10 +309,28 @@ export function parseTemplateTree(
         }
         const valVars = a.parts.filter((p): p is TVarPart => p.type === 'var').length
         if (valVars > 1) err(`属性 ${a.name} 的值最多允许一个插值（对齐 EXP_ATTR_CHECK）`)
+        // 静态属性名必须满足 XML Name：createElement 路径的 setAttribute 会抛
+        // InvalidCharacterError（innerHTML 路径却能建树），只能在编译期统一拦。
+        // 名字整体是占位符（标签位指令）时不校验 —— 那是指令不是属性。
+        if (!nameVars.length) {
+          const base = a.name.replace(DIRECTIVE_PREFIX_RE, '')
+          if (!base || !XML_NAME_RE.test(base)) {
+            err(
+              `属性名 ${a.name} 不是合法的 XML 属性名：` +
+              `createElement 路径的 setAttribute 会在运行时抛 InvalidCharacterError，` +
+              `请改用合法名字（字母/下划线/冒号开头，仅含字母、数字、- . : _）`,
+            )
+          }
+        }
       }
 
       if (lower === 'svg' && !selfClosing) inSvg = true
       if (lower === 'foreignobject') err('foreignObject 暂不支持（v1）')
+      // MathML 整棵树都不支持：模板树只建模 html/svg 两个命名空间，innerHTML 路径由
+      // 浏览器按 MathML 解析、createElement 路径却 createElement("math") 建出 HTML
+      // 未知元素 —— 两条路径产出的 DOM 不同（公式能渲染 vs 渲染不出来）。宁可编译期拒绝，
+      // 也不能按结构（是否出现 table 等）静默改变语义。
+      if (lower === 'math') err('MathML（<math>）暂不支持（v1）：innerHTML 与 createElement 路径的命名空间不一致')
 
       if (!selfClosing && !VOID_TAGS.has(lower)) {
         stack.push({ name: tag, lower, node: el })
@@ -343,6 +376,24 @@ export function parseTemplateTree(
     if (!seen.has(v)) err(`插值槽 ${v} 未在模板结构中出现`)
   }
   if (seen.size !== varCount) err('模板中出现未知编号的插值槽')
+
+  // SVG 集成点（<desc> / <title>）：浏览器把它们的内容按 **HTML** 解析，本层的
+  // ns 模型却给整棵 svg 子树标 'svg' → createElement 路径会建出 SVG 命名空间的
+  // <div> 等元素（渲染/样式与 innerHTML 路径不同）。纯文本（最常见用法）不受影响，
+  // 只在出现元素子级时拒绝。
+  const scanIntegrationPoints = (nodes: TNode[]): void => {
+    for (const nd of nodes) {
+      if (nd.type !== 'element') continue
+      const lower = nd.tag.toLowerCase()
+      if (nd.ns === 'svg' && (lower === 'desc' || lower === 'title')) {
+        if (nd.children.some((c) => c.type === 'element')) {
+          err(`<svg><${lower}> 内的元素子级暂不支持（v1）：浏览器按 HTML 解析，编译期只能按 SVG 命名空间创建`)
+        }
+      }
+      scanIntegrationPoints(nd.children)
+    }
+  }
+  scanIntegrationPoints(root)
 
   // 编译期剔除「仅排版用的空白文本」节点：源码换行/缩进会解析出不带占位符的
   // 纯空白 Text，它们在 innerHTML 路径里会变成空 Text 节点，白占 nodes[] 名额与

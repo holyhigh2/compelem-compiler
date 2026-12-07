@@ -4,6 +4,7 @@ dist
 .ce-tmp
 *.log
 .DS_Store
+.workbuddy/
 
 # 测试 / 一次性分析脚本的产物走 `_` 前缀
 _*.txt
